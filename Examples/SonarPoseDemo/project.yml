@@ -1,0 +1,32 @@
+# brew install xcodegen && xcodegen generate && open SonarPoseDemo.xcodeproj
+name: SonarPoseDemo
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  SonarPose:
+    path: ../..
+targets:
+  SonarPoseDemo:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: SonarPose
+        product: SonarPose
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.sonarposedemo
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Listens for inaudible tones from your glasses to track your head."
+        INFOPLIST_KEY_NSMotionUsageDescription: "Uses AirPods head tracking as an alternative head tracker."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"

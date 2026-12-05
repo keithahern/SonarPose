@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  core-tests-linux:
+    runs-on: ubuntu-latest
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+
+  ios-build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build SDK for iOS
+        run: |
+          xcodebuild build \
+            -scheme SonarPose \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Build demo app
+        run: |
+          brew install xcodegen
+          cd Examples/SonarPoseDemo
+          xcodegen generate
+          xcodebuild build \
+            -project SonarPoseDemo.xcodeproj \
+            -scheme SonarPoseDemo \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO
