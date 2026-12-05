@@ -30,10 +30,39 @@ public struct SonarConfiguration: Sendable, Codable, Equatable {
     /// If set, yaw slowly returns to centre with this time constant (seconds)
     /// — a "lazy follow" mode for body-locked screens. nil = off.
     public var yawAutoCenterTimeConstant: Double?
+    /// How the tones on each side are combined. `.equal` measured best on
+    /// device (SonarProbe, ARKit ground truth): SNR weighting lets one strong
+    /// but reflection-biased tone dominate.
+    public var toneWeighting: ToneWeighting
+    /// A tone joins or leaves the average gradually over this time (seconds)
+    /// instead of switching. Switching made the output jump several degrees
+    /// whenever a tone crossed the SNR threshold (hundreds of jumps/min on
+    /// device); a 0.2 s fade removed them with no loss of accuracy. 0 = switch.
+    public var toneFadeDuration: Double
+    /// A tone rejoins only once its SNR is this far above `minimumSNRDB`
+    /// (it leaves below `minimumSNRDB`), so it can't flicker at the threshold.
+    public var toneJoinMarginDB: Double
+    /// Re-align a tone to the other tones when it comes back after fading.
+    /// Off by default: faded tones keep their own continuous phase tracking,
+    /// which measured better on device; re-aligning carries reflection
+    /// differences between tones into the output.
+    public var rebaseReturningTones: Bool
+    /// With continuous tracking, a tone whose SNR falls below this (dB) is
+    /// paused (its phase is noise) and resumes 3 dB above it, picking the
+    /// phase cycle that matches how far its side moved meanwhile. On device
+    /// replays this cut yaw error 6.1° → 4.4° on average; it also covers
+    /// dropped audio and tones that vanish completely.
+    public var tonePauseSNRDB: Double
+    /// Pause tracking during broadband noise bursts (coughs, claps): the
+    /// noise level over the last 50 ms is this many dB above its level over
+    /// the last 2 s. The output holds, then each tone resumes from its last
+    /// good phase. On device a cough otherwise left a lasting ~30° offset.
+    /// nil = off.
+    public var noiseBurstThresholdDB: Double?
 
     public init(
-        leftFrequencies: [Int] = [19_000, 20_000],
-        rightFrequencies: [Int] = [19_500, 20_500],
+        leftFrequencies: [Int] = SonarConfiguration.defaultLeftFrequencies,
+        rightFrequencies: [Int] = SonarConfiguration.defaultRightFrequencies,
         toneLevelDB: Double = -20,
         windowDuration: Double = 0.010,
         hopDuration: Double = 0.005,
@@ -44,7 +73,13 @@ public struct SonarConfiguration: Sendable, Codable, Equatable {
         calibration: SonarCalibration = .init(),
         pitchDriftTimeConstant: Double = 30,
         maxPredictionInterval: Double = 0.05,
-        yawAutoCenterTimeConstant: Double? = nil
+        yawAutoCenterTimeConstant: Double? = nil,
+        toneWeighting: ToneWeighting = .equal,
+        toneFadeDuration: Double = 0.2,
+        toneJoinMarginDB: Double = 3,
+        rebaseReturningTones: Bool = false,
+        tonePauseSNRDB: Double = 3,
+        noiseBurstThresholdDB: Double? = 10
     ) {
         self.leftFrequencies = leftFrequencies
         self.rightFrequencies = rightFrequencies
@@ -59,6 +94,59 @@ public struct SonarConfiguration: Sendable, Codable, Equatable {
         self.pitchDriftTimeConstant = pitchDriftTimeConstant
         self.maxPredictionInterval = maxPredictionInterval
         self.yawAutoCenterTimeConstant = yawAutoCenterTimeConstant
+        self.toneWeighting = toneWeighting
+        self.toneFadeDuration = toneFadeDuration
+        self.toneJoinMarginDB = toneJoinMarginDB
+        self.rebaseReturningTones = rebaseReturningTones
+        self.tonePauseSNRDB = tonePauseSNRDB
+        self.noiseBurstThresholdDB = noiseBurstThresholdDB
+    }
+
+    /// Default tones: four per side spread over 17–19.5 kHz. VITURE glasses
+    /// are flat to 19.5 kHz and roll off above (−5.6 dB at 20 kHz, −18.5 dB at
+    /// 20.5 kHz). Wider spacing makes multipath fades less correlated between
+    /// tones; on device it cut yaw error vs ARKit from 2.9° to 1.3°. Tones are
+    /// ≥ 200 Hz apart for the 10 ms Hann window.
+    public static let defaultLeftFrequencies = [17_000, 17_800, 18_600, 19_200]
+    public static let defaultRightFrequencies = [17_400, 18_200, 19_000, 19_500]
+    /// The 0.1.0 defaults (two tones per side up to 20.5 kHz).
+    public static let legacyLeftFrequencies = [19_000, 20_000]
+    public static let legacyRightFrequencies = [19_500, 20_500]
+
+    private enum CodingKeys: String, CodingKey {
+        case leftFrequencies, rightFrequencies, toneLevelDB, windowDuration, hopDuration, speedOfSound
+        case minimumSNRDB, noiseFrequency, smoothing, calibration, pitchDriftTimeConstant
+        case maxPredictionInterval, yawAutoCenterTimeConstant
+        case toneWeighting, toneFadeDuration, toneJoinMarginDB, rebaseReturningTones, tonePauseSNRDB
+        case noiseBurstThresholdDB
+    }
+
+    /// Decodes configurations saved by older versions; missing settings get
+    /// today's defaults.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SonarConfiguration()
+        self.init(
+            leftFrequencies: try c.decodeIfPresent([Int].self, forKey: .leftFrequencies) ?? d.leftFrequencies,
+            rightFrequencies: try c.decodeIfPresent([Int].self, forKey: .rightFrequencies) ?? d.rightFrequencies,
+            toneLevelDB: try c.decodeIfPresent(Double.self, forKey: .toneLevelDB) ?? d.toneLevelDB,
+            windowDuration: try c.decodeIfPresent(Double.self, forKey: .windowDuration) ?? d.windowDuration,
+            hopDuration: try c.decodeIfPresent(Double.self, forKey: .hopDuration) ?? d.hopDuration,
+            speedOfSound: try c.decodeIfPresent(Double.self, forKey: .speedOfSound) ?? d.speedOfSound,
+            minimumSNRDB: try c.decodeIfPresent(Double.self, forKey: .minimumSNRDB) ?? d.minimumSNRDB,
+            noiseFrequency: try c.decodeIfPresent(Int.self, forKey: .noiseFrequency),
+            smoothing: try c.decodeIfPresent(SmoothingConfiguration.self, forKey: .smoothing) ?? d.smoothing,
+            calibration: try c.decodeIfPresent(SonarCalibration.self, forKey: .calibration) ?? d.calibration,
+            pitchDriftTimeConstant: try c.decodeIfPresent(Double.self, forKey: .pitchDriftTimeConstant) ?? d.pitchDriftTimeConstant,
+            maxPredictionInterval: try c.decodeIfPresent(Double.self, forKey: .maxPredictionInterval) ?? d.maxPredictionInterval,
+            yawAutoCenterTimeConstant: try c.decodeIfPresent(Double.self, forKey: .yawAutoCenterTimeConstant),
+            toneWeighting: try c.decodeIfPresent(ToneWeighting.self, forKey: .toneWeighting) ?? d.toneWeighting,
+            toneFadeDuration: try c.decodeIfPresent(Double.self, forKey: .toneFadeDuration) ?? d.toneFadeDuration,
+            toneJoinMarginDB: try c.decodeIfPresent(Double.self, forKey: .toneJoinMarginDB) ?? d.toneJoinMarginDB,
+            rebaseReturningTones: try c.decodeIfPresent(Bool.self, forKey: .rebaseReturningTones) ?? d.rebaseReturningTones,
+            tonePauseSNRDB: try c.decodeIfPresent(Double.self, forKey: .tonePauseSNRDB) ?? d.tonePauseSNRDB,
+            noiseBurstThresholdDB: c.contains(.noiseBurstThresholdDB)
+                ? try c.decodeIfPresent(Double.self, forKey: .noiseBurstThresholdDB) : d.noiseBurstThresholdDB)
     }
 
     /// All tone frequencies, left then right.
@@ -80,6 +168,14 @@ public struct SonarConfiguration: Sendable, Codable, Equatable {
         }
         return hi + 400
     }
+}
+
+/// How the tones on one side are averaged.
+public enum ToneWeighting: String, Sendable, Codable, CaseIterable {
+    /// Every usable tone counts the same (default; best on device).
+    case equal
+    /// Weighted by SNR (inverse phase-noise variance), as in 0.1.0.
+    case snr
 }
 
 /// Jitter control.
@@ -164,12 +260,25 @@ public struct SmoothingConfiguration: Sendable, Codable, Equatable {
 /// per user. Use `SonarPoseProcessor.calibrateYaw(knownDegrees:)` to fit it.
 public struct SonarCalibration: Sendable, Codable, Equatable {
     /// Degrees of yaw per mm of (left − right) path difference. Sign included.
+    /// Used for left turns, and for right turns too unless
+    /// `yawRightDegreesPerMillimeter` is set. On device (VITURE Pro 2, phone
+    /// ~65 cm in front) a degree of head turn was ~2 mm, i.e. ~0.5°/mm.
     public var yawDegreesPerMillimeter: Double
+    /// Separate scale for right turns (negative yaw). Left and right scales
+    /// differed by up to 30% on device. nil = same as `yawDegreesPerMillimeter`.
+    public var yawRightDegreesPerMillimeter: Double?
     /// Degrees of pitch per mm of common-mode path change. Sign included.
     public var pitchDegreesPerMillimeter: Double
 
-    public init(yawDegreesPerMillimeter: Double = 2.0, pitchDegreesPerMillimeter: Double = -2.0) {
+    public init(yawDegreesPerMillimeter: Double = 0.5, yawRightDegreesPerMillimeter: Double? = nil,
+                pitchDegreesPerMillimeter: Double = -2.0) {
         self.yawDegreesPerMillimeter = yawDegreesPerMillimeter
+        self.yawRightDegreesPerMillimeter = yawRightDegreesPerMillimeter
         self.pitchDegreesPerMillimeter = pitchDegreesPerMillimeter
+    }
+
+    /// Degrees per mm for a given (left − right) path difference.
+    public func yawScale(forDifferenceMM diff: Double) -> Double {
+        diff < 0 ? (yawRightDegreesPerMillimeter ?? yawDegreesPerMillimeter) : yawDegreesPerMillimeter
     }
 }

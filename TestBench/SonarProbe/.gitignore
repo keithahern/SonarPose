@@ -1,0 +1,4 @@
+# Local build output and recorded runs (runs/ stays on disk, not in git)
+build/
+runs/
+__pycache__/

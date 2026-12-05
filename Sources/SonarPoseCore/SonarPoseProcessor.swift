@@ -31,6 +31,8 @@ public struct SonarDiagnostics: Sendable {
     public var pitchDegrees: Double
     /// Measurements thrown out as outliers since start.
     public var rejectedMeasurements: Int
+    /// True while tracking is paused for a noise burst (e.g. a cough).
+    public var isNoiseBurst: Bool = false
     public var quality: Double
     public var isTracking: Bool
 }
@@ -43,8 +45,9 @@ public struct SonarDiagnostics: Sendable {
 /// 1. Hann-windowed lock-in measures every tone's amplitude/phase + a noise bin.
 /// 2. Each tone's phase is unwrapped with help from the predicted velocity
 ///    (resists cycle slips during fast turns) and converted to path length.
-/// 3. Tones on each side are averaged, weighted by SNR; weak tones are dropped
-///    and re-aligned when they come back.
+/// 3. Tones on each side are averaged (equal weights by default); tones fade
+///    in and out of the average as their SNR crosses the threshold.
+///    Noise bursts (coughs) pause tracking until they pass.
 /// 4. Kalman filters (left−right → yaw, common → pitch) weight by SNR, gate
 ///    outliers, and estimate velocity for prediction.
 /// 5. Clock drift is removed from the common mode; angles are calibrated,
@@ -86,6 +89,14 @@ public final class SonarPoseProcessor {
     private var noisePower: Double?
     private var toneValid: [Bool]
     private var toneGoodCount: [Int]
+    private var toneWeight: [Double]         // 0…1, ramps with validity
+    private var burst: NoiseBurstDetector
+    private var inBurst = false
+    /// Tracking state from recent hops. A burst is only detected a few hops
+    /// after it starts, and those hops can slip a tone by a whole wavelength;
+    /// on detection the trackers roll back to before the burst.
+    private var history: [TrackingSnapshot] = []
+    private let historyDepth: Int
     private var slowDiffVelocity = 0.0     // m/s, ~0.15 s average (stillness detection)
     private var slowCommonVelocity = 0.0
     private var learnedDiffVariance = 0.0
@@ -107,6 +118,10 @@ public final class SonarPoseProcessor {
         ring = Array(repeating: 0, count: windowSize)
         toneValid = Array(repeating: false, count: configuration.allFrequencies.count)
         toneGoodCount = Array(repeating: 0, count: configuration.allFrequencies.count)
+        toneWeight = Array(repeating: 0, count: configuration.allFrequencies.count)
+        let hop = Double(max(1, min(windowSize, Int((configuration.hopDuration * sampleRate).rounded())))) / sampleRate
+        burst = NoiseBurstDetector(thresholdDB: configuration.noiseBurstThresholdDB, hopDuration: hop)
+        historyDepth = configuration.noiseBurstThresholdDB == nil ? 0 : Int((0.07 / hop).rounded()) + 1
         trackers = configuration.allFrequencies.map {
             PhaseTracker(wavelength: configuration.speedOfSound / Double($0))
         }
@@ -227,7 +242,9 @@ public final class SonarPoseProcessor {
                     filled = 0
                     hopCounter = 0
                     nextIndex = firstSampleIndex
-                    for i in trackers.indices { trackers[i].invalidate(); toneValid[i] = false; toneGoodCount[i] = 0 }
+                    for i in trackers.indices {
+                        trackers[i].invalidate(); toneValid[i] = false; toneGoodCount[i] = 0; toneWeight[i] = 0
+                    }
                 }
             } else if firstSampleIndex < expected {
                 startOffset = Int(min(Int64(samples.count), expected - firstSampleIndex)) // overlap: skip
@@ -276,8 +293,29 @@ public final class SonarPoseProcessor {
         // Noise floor: averaged over ~200 ms so one noisy hop can't fake a
         // dropout (each dropout/re-acquire would add a small permanent error).
         let instantNoise = m[toneCount].amplitude * m[toneCount].amplitude
+
+        // Noise burst (cough, clap): phases are meaningless until it passes.
+        // Hold everything, including the noise floor (a burst would inflate it
+        // for over a second and make every tone look lost afterwards); then
+        // each tone continues from its last phase.
+        if burst.update(noiseDB: 20 * log10(max(m[toneCount].amplitude, 1e-12))) {
+            if !inBurst, let before = history.first { restore(before) }
+            inBurst = true
+            history.removeAll(keepingCapacity: true)
+            let held = max((noisePower ?? instantNoise).squareRoot(), 1e-9)
+            return heldPose(time: t, measurements: m, noiseAmp: held)
+        }
+        inBurst = false
+        if historyDepth > 0 {
+            if history.count >= historyDepth { history.removeFirst() }
+            history.append(snapshot())
+        }
+
+        // Each reading is capped at 4× (6 dB) the floor: noise power is roughly
+        // exponential, so this barely biases it (~2%), but the first hops of a
+        // burst, before the detector fires, can no longer inflate it ~20 dB.
         let alpha = min(1, dt / 0.2)
-        noisePower = noisePower.map { $0 + (instantNoise - $0) * alpha } ?? instantNoise
+        noisePower = noisePower.map { $0 + (min(instantNoise, 4 * $0) - $0) * alpha } ?? instantNoise
         let noiseAmp = max(noisePower!.squareRoot(), 1e-9)
         let floorM = smoothing.measurementNoiseFloorMM / 1000
 
@@ -293,32 +331,41 @@ public final class SonarPoseProcessor {
 
         var toneDiag: [SonarDiagnostics.Tone] = []
         toneDiag.reserveCapacity(toneCount)
-        var sumW = [0.0, 0.0], sumWD = [0.0, 0.0]
+        var sumW = [0.0, 0.0], sumWD = [0.0, 0.0], sumW2V = [0.0, 0.0]
         var bestSNR = [-200.0, -200.0]
+        let fadeStep = cfg.toneFadeDuration > 0 ? dt / cfg.toneFadeDuration : 1
 
         for i in 0..<toneCount {
             let side = i < leftCount ? 0 : 1
             let amp = m[i].amplitude
             let snrDB = 20 * log10(max(amp, 1e-12) / noiseAmp)
-            // Hysteresis: must be good for 3 hops to join, drops 4 dB below threshold.
+            // Hysteresis: leaves below the threshold; rejoins after 3 hops at
+            // least `toneJoinMarginDB` above it.
             if toneValid[i] {
-                if snrDB < cfg.minimumSNRDB - 4 { toneValid[i] = false; toneGoodCount[i] = 0 }
+                if snrDB < cfg.minimumSNRDB { toneValid[i] = false; toneGoodCount[i] = 0 }
             } else {
-                toneGoodCount[i] = snrDB >= cfg.minimumSNRDB ? toneGoodCount[i] + 1 : 0
+                toneGoodCount[i] = snrDB >= cfg.minimumSNRDB + cfg.toneJoinMarginDB ? toneGoodCount[i] + 1 : 0
                 if toneGoodCount[i] >= 3 { toneValid[i] = true }
             }
             let valid = toneValid[i]
+            // Fade the tone's weight towards 1 (valid) or 0, so joining or
+            // leaving doesn't make the side average jump.
+            toneWeight[i] += max(-fadeStep, min(fadeStep, (valid ? 1 : 0) - toneWeight[i]))
             bestSNR[side] = max(bestSNR[side], snrDB)
             let velocity = smoothing.kalmanEnabled ? (side == 0 ? vL : vR) : 0
             let rebaseTarget: Double? = haveState ? (side == 0 ? estL : estR) : nil
             let d = trackers[i].update(phase: m[i].phase, valid: valid, velocity: velocity,
-                                       dt: dt, rebaseTo: rebaseTarget)
-            if valid {
+                                       dt: dt, rebaseTo: rebaseTarget,
+                                       continuous: !cfg.rebaseReturningTones,
+                                       snrDB: snrDB, pauseSNRDB: cfg.tonePauseSNRDB)
+            if toneWeight[i] > 0 {
                 let sigmaPhase = max(noiseAmp / max(amp, 1e-12), 0.002)
                 let sigma = sigmaPhase * trackers[i].wavelength / (2 * .pi)
-                let w = 1 / (sigma * sigma)
+                let base = cfg.toneWeighting == .snr ? 1 / (sigma * sigma) : 1
+                let w = toneWeight[i] * base
                 sumW[side] += w
                 sumWD[side] += w * d
+                sumW2V[side] += w * w * sigma * sigma
             }
             toneDiag.append(.init(frequency: m[i].frequency, side: side == 0 ? .left : .right,
                                   levelDB: 20 * log10(max(amp, 1e-12)), snrDB: snrDB,
@@ -329,8 +376,9 @@ public final class SonarPoseProcessor {
         var rawDiffMM = lastRawDiffMM
         if haveMeasurement {
             let L = sumWD[0] / sumW[0], R = sumWD[1] / sumW[1]
-            let varL = 1 / sumW[0] + floorM * floorM
-            let varR = 1 / sumW[1] + floorM * floorM
+            // Variance of a weighted mean: Σw²σ² / (Σw)².
+            let varL = sumW2V[0] / (sumW[0] * sumW[0]) + floorM * floorM
+            let varR = sumW2V[1] / (sumW[1] * sumW[1]) + floorM * floorM
             let diff = L - R, common = (L + R) / 2
             rawDiffMM = diff * 1000
             lastRawDiffMM = rawDiffMM
@@ -376,17 +424,18 @@ public final class SonarPoseProcessor {
         let commonMM = (commonFilter.x - driftOffset) * 1000 - commonZeroMM
 
         let cal = cfg.calibration
-        let rawYaw = cal.yawDegreesPerMillimeter * (rawDiffMM - diffZeroMM)
-        var yaw = cal.yawDegreesPerMillimeter * diffMM
+        let rawYaw = cal.yawScale(forDifferenceMM: rawDiffMM - diffZeroMM) * (rawDiffMM - diffZeroMM)
+        let yawScale = cal.yawScale(forDifferenceMM: diffMM)
+        var yaw = yawScale * diffMM
         var pitch = cal.pitchDegreesPerMillimeter * commonMM
         if smoothing.oneEuroEnabled {
             yaw = yawSmoother.filter(yaw, dt: dt)
             pitch = pitchSmoother.filter(pitch, dt: dt)
         }
-        let yawVel = cal.yawDegreesPerMillimeter * diffFilter.v * 1000
+        let yawVel = yawScale * diffFilter.v * 1000
         let pitchVel = cal.pitchDegreesPerMillimeter * (commonFilter.v - driftRate) * 1000
         if smoothing.stillnessLockDegrees != nil {
-            let yawSpeed = cal.yawDegreesPerMillimeter * slowDiffVelocity * 1000
+            let yawSpeed = yawScale * slowDiffVelocity * 1000
             let pitchSpeed = cal.pitchDegreesPerMillimeter * (slowCommonVelocity - driftRate) * 1000
             yaw = yawLock.filter(yaw, speed: yawSpeed, dt: dt)
             pitch = pitchLock.filter(pitch, speed: pitchSpeed, dt: dt)
@@ -415,6 +464,100 @@ public final class SonarPoseProcessor {
     }
 }
 
+extension SonarPoseProcessor {
+    /// The previous pose, re-stamped, with zero velocity (no extrapolation).
+    fileprivate func snapshot() -> TrackingSnapshot {
+        TrackingSnapshot(trackers: trackers, diffFilter: diffFilter, commonFilter: commonFilter,
+                         yawSmoother: yawSmoother, pitchSmoother: pitchSmoother,
+                         driftRate: driftRate, driftOffset: driftOffset, lastRawDiffMM: lastRawDiffMM,
+                         noisePower: noisePower, toneValid: toneValid, toneGoodCount: toneGoodCount,
+                         toneWeight: toneWeight, slowDiffVelocity: slowDiffVelocity,
+                         slowCommonVelocity: slowCommonVelocity, yawLock: yawLock, pitchLock: pitchLock)
+    }
+
+    fileprivate func restore(_ s: TrackingSnapshot) {
+        trackers = s.trackers; diffFilter = s.diffFilter; commonFilter = s.commonFilter
+        yawSmoother = s.yawSmoother; pitchSmoother = s.pitchSmoother
+        driftRate = s.driftRate; driftOffset = s.driftOffset; lastRawDiffMM = s.lastRawDiffMM
+        noisePower = s.noisePower; toneValid = s.toneValid; toneGoodCount = s.toneGoodCount
+        toneWeight = s.toneWeight; slowDiffVelocity = s.slowDiffVelocity
+        slowCommonVelocity = s.slowCommonVelocity; yawLock = s.yawLock; pitchLock = s.pitchLock
+    }
+
+    fileprivate func heldPose(time t: Double, measurements m: [ToneMeasurement], noiseAmp: Double) -> HeadPose {
+        var pose = latestPose ?? HeadPose(timestamp: t, yaw: 0, pitch: 0, quality: 0, isTracking: false)
+        pose.timestamp = t
+        pose.yawVelocity = 0
+        pose.pitchVelocity = 0
+        latestPose = pose
+        if var d = latestDiagnostics {
+            d.timestamp = t
+            d.noiseLevelDB = 20 * log10(noiseAmp)
+            d.isNoiseBurst = true
+            for i in d.tones.indices where i < m.count {
+                d.tones[i].levelDB = 20 * log10(max(m[i].amplitude, 1e-12))
+                d.tones[i].snrDB = 20 * log10(max(m[i].amplitude, 1e-12) / noiseAmp)
+            }
+            latestDiagnostics = d
+        }
+        return pose
+    }
+}
+
+struct TrackingSnapshot {
+    var trackers: [PhaseTracker]
+    var diffFilter, commonFilter: ConstantVelocityKalman
+    var yawSmoother, pitchSmoother: OneEuroFilter
+    var driftRate, driftOffset, lastRawDiffMM: Double
+    var noisePower: Double?
+    var toneValid: [Bool]
+    var toneGoodCount: [Int]
+    var toneWeight: [Double]
+    var slowDiffVelocity, slowCommonVelocity: Double
+    var yawLock, pitchLock: StillnessLock
+}
+
+/// Detects broadband noise bursts from the noise bin: the median level over
+/// the last 50 ms exceeds the median over the last 2 s by `thresholdDB`.
+/// Single readings of the noise bin swing by ~30 dB, hence the medians.
+struct NoiseBurstDetector {
+    let thresholdDB: Double?
+    private let shortCount: Int
+    private let longCount: Int
+    private let holdCount: Int
+    private var short: [Double] = []
+    private var long: [Double] = []
+    private var hold = 0
+
+    init(thresholdDB: Double?, hopDuration: Double) {
+        self.thresholdDB = thresholdDB
+        shortCount = max(1, Int((0.05 / hopDuration).rounded()))
+        longCount = max(10, Int((2.0 / hopDuration).rounded()))
+        holdCount = max(1, Int((0.1 / hopDuration).rounded()))   // stay paused 100 ms after
+    }
+
+    mutating func update(noiseDB: Double) -> Bool {
+        guard let thresholdDB else { return false }
+        short.append(noiseDB)
+        if short.count > shortCount { short.removeFirst() }
+        var isBurst = false
+        if long.count >= longCount / 4 {
+            isBurst = Self.median(short) > Self.median(long) + thresholdDB
+        }
+        if !isBurst {
+            long.append(noiseDB)               // keep bursts out of the baseline
+            if long.count > longCount { long.removeFirst() }
+        }
+        if isBurst { hold = holdCount } else if hold > 0 { hold -= 1; isBurst = true }
+        return isBurst
+    }
+
+    static func median(_ xs: [Double]) -> Double {
+        let s = xs.sorted()
+        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+}
+
 /// Unwraps one tone's phase into a continuous path-length change.
 struct PhaseTracker {
     let wavelength: Double
@@ -422,6 +565,9 @@ struct PhaseTracker {
     private var unwrapped = 0.0   // radians
     private var offset = 0.0      // metres, from re-alignment
     private var wasValid = false
+    private var paused = false
+    private var resumeCount = 0        // consecutive hops above the resume level
+    private var sideAtPause: Double?   // side estimate (m) when paused
 
     init(wavelength: Double) { self.wavelength = wavelength }
 
@@ -431,12 +577,53 @@ struct PhaseTracker {
     mutating func invalidate() {
         wasValid = false
         lastPhase = nil
+        paused = false
+        sideAtPause = nil
     }
 
     /// - velocity: predicted path-length rate (m/s) to guide unwrapping.
     /// - rebaseTo: side estimate (m) to align to when the tone (re)appears.
+    /// - continuous: keep unwrapping while the tone is weak, instead of
+    ///   pausing and re-aligning it to the other tones when it returns.
+    /// - snrDB / pauseSNRDB: (continuous mode) pause below pauseSNRDB, resume
+    ///   3 dB above it. On resume the phase step is unwrapped around the
+    ///   side's movement during the pause (from `rebaseTo`), so the tone
+    ///   keeps its own offset but lands on the right cycle.
     mutating func update(phase: Double, valid: Bool, velocity: Double, dt: Double,
-                         rebaseTo: Double?) -> Double {
+                         rebaseTo: Double?, continuous: Bool = false,
+                         snrDB: Double = .infinity, pauseSNRDB: Double = -.infinity) -> Double {
+        if continuous && lastPhase != nil {
+            if paused {
+                // Noise alone sometimes reads a few dB "SNR": need 4 hops in a
+                // row (20 ms) above the resume level before trusting the phase.
+                resumeCount = snrDB >= pauseSNRDB + 3 ? resumeCount + 1 : 0
+                guard resumeCount >= 4 else { return displacement }
+                paused = false
+                resumeCount = 0
+                var movedM = 0.0
+                if let before = sideAtPause, let now = rebaseTo { movedM = now - before }
+                let predicted = -2 * .pi * (movedM + velocity * dt) / wavelength
+                var d = phase - lastPhase! - predicted
+                d -= 2 * .pi * (d / (2 * .pi)).rounded()
+                unwrapped += d + predicted
+                lastPhase = phase
+                wasValid = valid
+                return displacement
+            }
+            if snrDB < pauseSNRDB {
+                paused = true
+                sideAtPause = rebaseTo
+                wasValid = false
+                return displacement
+            }
+            let predicted = -2 * .pi * velocity * dt / wavelength
+            var d = phase - lastPhase! - predicted
+            d -= 2 * .pi * (d / (2 * .pi)).rounded()
+            unwrapped += d + predicted
+            lastPhase = phase
+            wasValid = valid
+            return displacement
+        }
         guard valid else {
             wasValid = false
             return displacement

@@ -12,15 +12,17 @@ It also includes an **AirPods** head tracker behind the same protocol, so apps
 can fall back to AirPods with no other code changes.
 
 > **Status: experimental.** The signal-processing core is unit-tested
-> against simulated signals. The iOS audio layer and demo app have not yet
-> been built or run on a device.
+> against simulated signals. Its 0.2.0 defaults come from on-device testing
+> with VITURE Pro 2 glasses and an iPhone (the SonarProbe test bench in
+> [`TestBench/SonarProbe`](TestBench/SonarProbe); see its `HANDOFF.md`).
 
 ## How it works
 
 ```
-mic samples ─▶ Hann-windowed lock-in (4 tones + noise bin, 10 ms window, 5 ms hop)
+mic samples ─▶ Hann-windowed lock-in (8 tones + noise bin, 10 ms window, 5 ms hop)
+            ─▶ noise-burst check (cough, clap): hold, then continue
             ─▶ per-tone phase unwrapping, velocity-aided (resists cycle slips)
-            ─▶ SNR-weighted average per side; weak tones dropped and re-aligned
+            ─▶ equal-weight average per side; weak tones fade out and back in
             ─▶ Kalman filters on L−R (yaw) and common mode (pitch):
                SNR-weighted, outlier gating, velocity for prediction
             ─▶ clock-drift removal (pitch), calibration, recentre
@@ -39,8 +41,11 @@ mic samples ─▶ Hann-windowed lock-in (4 tones + noise bin, 10 ms window, 5 m
 | Stage | What it does |
 |---|---|
 | Time-averaged noise floor + validity hysteresis | Stops a single noisy reading from making a tone drop out and re-align. That was the main source of slow wander. |
+| Tone fade (200 ms) | A tone leaving or rejoining the average ramps its weight, so the average doesn't jump. On device this removed a jump of about a third of the screen width roughly once a second. |
+| Continuous tones | A tone that weakens keeps its phase path (paused below 3 dB SNR, resumed using its side's movement) instead of being re-aligned, which on device left offsets. |
+| Noise-burst hold | A cough or clap drowns every tone. Tracking holds until it passes, rolls back the few hops before detection, and continues with no offset. |
 | Kalman (constant velocity) | Weights each reading by SNR, rejects outliers (reflections, cycle slips), estimates speed for prediction. |
-| Adaptive noise level | Learns the real measurement noise while your head is still, so smoothing and outlier rejection suit each device, pocket and room. In tests it cut wrongly rejected readings 10× (50 → 5). |
+| Adaptive noise level | Learns the real measurement noise while your head is still, so smoothing and outlier rejection suit each device, pocket and room. In tests it cut wrongly rejected readings 3.6× (76 → 21; 10× with 0.1.0's two tones). |
 | One-Euro | Heavy smoothing when your head is still, light smoothing when moving. Removes most of the visible jitter. |
 | Stillness lock (optional) | Freezes the output while your head is still and blends back in once you move past a threshold. On in `.steady` and `.relaxed`. |
 
@@ -48,8 +53,9 @@ Measured on simulated signals at low SNR with body micro-movement (`swift test`)
 
 | Check | Result |
 |---|---|
-| Yaw jitter, head still | 0.42° raw → **0.065°** smoothed (6.5× quieter) |
-| Worst error during 30° turns, 20 ms prediction | 2.75° |
+| Yaw jitter, head still | 0.083° raw → **0.012°** smoothed (6.7× quieter) |
+| Worst error during 30° turns, 20 ms prediction | 2.65° |
+| 1 s noise burst (~30 dB above the tones) | no offset afterwards (1.4° vs 25° truth without the hold) |
 | 90° turn in 0.3 s | no cycle slip |
 | Dropped audio buffers, a tone fading out, 2 mm/s clock drift | stays on track |
 | `.relaxed` preset, head still | output completely steady (no change at all over 1.4 s); still follows a 25° turn |
@@ -66,7 +72,7 @@ your GitHub account.
 
 1. **File → Add Package Dependencies…**
 2. Paste `https://github.com/keithahern/SonarPose.git`
-3. Dependency rule: **Up to Next Major Version** from `0.1.0` (or **Branch: main**
+3. Dependency rule: **Up to Next Major Version** from `0.2.0` (or **Branch: main**
    while it's changing fast).
 4. Add the **SonarPose** library to your app target.
 
@@ -74,7 +80,7 @@ your GitHub account.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/keithahern/SonarPose.git", from: "0.1.0"),
+    .package(url: "https://github.com/keithahern/SonarPose.git", from: "0.2.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -89,7 +95,7 @@ targets: [
 packages:
   SonarPose:
     url: https://github.com/keithahern/SonarPose.git
-    from: 0.1.0
+    from: 0.2.0
 targets:
   MyApp:
     dependencies:
@@ -136,10 +142,14 @@ Yaw scale depends on the person, the glasses and where the phone sits.
 tracker.recenter()                              // facing forward
 // user turns to a mark 30° to the left…
 tracker.calibrateYaw(knownDegrees: 30)
+// Left and right turns can differ; set calibration.yawRightDegreesPerMillimeter
+// for right turns (nil = same as left).
 save(try JSONEncoder().encode(tracker.calibration))
 ```
 
-Load it next time through `SonarConfiguration(calibration:)`.
+Load it next time through `SonarConfiguration(calibration:)`. The default
+scale is 0.5 °/mm (about 2 mm of L−R path per degree, measured on device;
+0.1.0 assumed 2.0). Configurations saved by 0.1.0 still decode.
 
 ### Tuning
 
@@ -204,15 +214,21 @@ SDK and demo for iOS on a macOS runner.
 
 ## Before releasing
 
-- [ ] Build and test on a real device with the glasses (frequency response, pocket SNR).
+- [x] Test the DSP on a real device with the glasses (via SonarProbe).
+- [ ] Test with the phone in a pocket (device tests so far had it propped up in front).
 - [ ] Rename the bundle IDs in the example from `com.example`.
-- [ ] Tag a version (`git tag 0.1.0`).
 - [ ] Check the trademark position before using any glasses brand name in the product name or marketing.
 
 ## Known limits
 
-- The glasses must reproduce ~19–21 kHz. Some audio paths filter it out; tones
-  are configurable (`leftFrequencies` / `rightFrequencies`).
+- The glasses must reproduce 17–19.5 kHz. VITURE Pro 2 is flat there and
+  falls 18 dB by 20.5 kHz. Tones are configurable (`leftFrequencies` /
+  `rightFrequencies`, at least 200 Hz apart); the 0.1.0 set is in
+  `SonarConfiguration.legacyLeftFrequencies`.
+- Glasses volume matters a lot: on device, low volume raised jitter from about
+  1° to 7.6°. iOS reports the glasses route's volume wrongly, so ask the user.
+- After large look-aways (~50°, beyond the calibrated range) tracking can come
+  back 5–17° off; recentre.
 - Tracking is relative: it needs recentring and has no absolute heading.
 - Pitch is experimental; roll is not measured.
 - The demo mirrors the phone screen to the glasses. A production app should

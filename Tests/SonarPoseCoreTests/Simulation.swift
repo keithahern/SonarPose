@@ -33,6 +33,8 @@ struct MicSimulator {
     var differentialJitterMetres = 0.0
     /// Optional per-tone amplitude override: (toneIndex, time) -> amplitude multiplier.
     var toneGain: ((Int, Double) -> Double)?
+    /// Broadband noise burst (e.g. a cough): (start, end) seconds and extra noise std.
+    var noiseBurst: (start: Double, end: Double, sigma: Double)?
     var seed: UInt64 = 42
 
     /// yawDegrees(t), pitchMM common path change(t) in mm.
@@ -63,6 +65,7 @@ struct MicSimulator {
                 x += a * cos(2 * .pi * Double(f) * (t - d / c) + initialPhases[k])
             }
             x += rng.gaussian() * noiseSigma
+            if let b = noiseBurst, t >= b.start, t < b.end { x += rng.gaussian() * b.sigma }
             out[i] = Float(x)
         }
         return out
@@ -72,6 +75,7 @@ struct MicSimulator {
 struct Run {
     var poses: [HeadPose] = []
     var rawYaw: [(t: Double, deg: Double)] = []
+    var diagnostics: [SonarDiagnostics] = []
 }
 
 /// Feeds samples through the processor in audio-callback-sized chunks.
@@ -87,7 +91,7 @@ func runProcessor(_ processor: SonarPoseProcessor, samples: [Float], chunk: Int 
                                       firstSampleHostTime: Double(i) / processor.sampleRate)
         for p in poses {
             run.poses.append(p)
-            if let d = processor.latestDiagnostics { run.rawYaw.append((p.timestamp, d.rawYawDegrees)) }
+            if let d = processor.latestDiagnostics { run.rawYaw.append((p.timestamp, d.rawYawDegrees)); run.diagnostics.append(d) }
         }
         i = end
     }

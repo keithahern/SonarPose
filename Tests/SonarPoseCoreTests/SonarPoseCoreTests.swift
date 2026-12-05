@@ -139,7 +139,9 @@ final class ProcessorTests: XCTestCase {
 
     func testRecenterAndCalibration() {
         let truth: (Double) -> Double = { t in 10 + smoothTurn(t, start: 1.5, duration: 0.5, degrees: 30) }
-        let sim = MicSimulator(configuration: config)
+        var simConfig = config
+        simConfig.calibration.yawDegreesPerMillimeter = 2.0   // the "true" scale in this test
+        let sim = MicSimulator(configuration: simConfig)
         let samples = sim.render(duration: 3, yawDegrees: truth)
         var cfg = config
         cfg.calibration.yawDegreesPerMillimeter = 1.0 // wrong on purpose (sim uses 2.0)
@@ -192,6 +194,8 @@ final class SmoothingImprovementTests: XCTestCase {
     /// should smooth more and stop good readings being thrown out as outliers.
     func testAdaptiveNoiseHandlesUnderestimatedNoise() {
         var base = SonarConfiguration()
+        // Scenario is defined in mm at the 0.1.0 scale (20° = 10 mm of path).
+        base.calibration.yawDegreesPerMillimeter = 2.0
         base.smoothing.oneEuroEnabled = false      // isolate the Kalman stage
         base.smoothing.measurementNoiseFloorMM = 0.05
         var sim = MicSimulator(configuration: base)
@@ -213,7 +217,8 @@ final class SmoothingImprovementTests: XCTestCase {
         let adaptive = measure(adaptive: true)
         print(String(format: "adaptive noise: std %.3f° → %.3f°, false rejections %d → %d",
                      fixed.std, adaptive.std, fixed.rejected, adaptive.rejected))
-        XCTAssertLessThan(adaptive.rejected, fixed.rejected / 4, "far fewer good readings thrown away")
+        // 0.1.0's two tones: 50 → 5. The 0.2.0 four-tone default: 74 → 21.
+        XCTAssertLessThan(adaptive.rejected, fixed.rejected / 3, "far fewer good readings thrown away")
         XCTAssertLessThan(adaptive.std, fixed.std * 0.9)
         XCTAssertEqual(adaptive.final, 20, accuracy: 0.7)
     }
@@ -238,5 +243,71 @@ final class SmoothingImprovementTests: XCTestCase {
         // No jump when releasing: per-hop change stays small.
         let steps = zip(run.poses.dropFirst(), run.poses).map { abs($0.yawDegrees - $1.yawDegrees) }
         XCTAssertLessThan(steps.dropFirst(200).max()!, 0.6)
+    }
+}
+
+/// Behaviour ported from SonarProbe device testing (0.2.0).
+final class DeviceFindingsTests: XCTestCase {
+    /// A cough drowns every tone; afterwards tracking must carry on with no offset.
+    func testNoiseBurstLeavesNoOffset() {
+        let config = SonarConfiguration()
+        var sim = MicSimulator(configuration: config)
+        sim.noiseBurst = (start: 1.5, end: 2.5, sigma: 0.3)      // ~30 dB above the tones
+        let truth: (Double) -> Double = { t in smoothTurn(t, start: 0.6, duration: 0.5, degrees: 15)
+                                           + smoothTurn(t, start: 3.0, duration: 0.5, degrees: 10) }
+        let samples = sim.render(duration: 4, yawDegrees: truth)
+        let processor = SonarPoseProcessor(configuration: config, sampleRate: sim.sampleRate)
+        let run = runProcessor(processor, samples: samples)
+        let during = run.poses.filter { $0.timestamp > 1.7 && $0.timestamp < 2.4 }
+        XCTAssertTrue(during.allSatisfy { abs($0.yawDegrees - 15) < 1.5 }, "holds through the burst")
+        XCTAssertEqual(run.poses.last!.yawDegrees, 25, accuracy: 1.0, "no offset after the burst")
+
+        var off = config
+        off.noiseBurstThresholdDB = nil
+        let p2 = SonarPoseProcessor(configuration: off, sampleRate: sim.sampleRate)
+        let r2 = runProcessor(p2, samples: samples)
+        print(String(format: "noise burst: final yaw %.1f° with burst pause, %.1f° without (truth 25°)",
+                     run.poses.last!.yawDegrees, r2.poses.last!.yawDegrees))
+    }
+
+    /// Settings saved by 0.1.0 (no new keys) still load, with new defaults filled in.
+    func testDecodesConfigurationSavedByOlderVersion() throws {
+        let old = """
+        {"leftFrequencies":[19000,20000],"rightFrequencies":[19500,20500],"toneLevelDB":-20,
+         "windowDuration":0.01,"hopDuration":0.005,"speedOfSound":343,"minimumSNRDB":10,
+         "smoothing":{"kalmanEnabled":true,"kalmanAccelerationNoise":0.5,"outlierGateSigma":4,
+           "measurementNoiseFloorMM":0.3,"adaptiveMeasurementNoise":true,"stillnessSpeedDegreesPerSecond":3,
+           "oneEuroEnabled":true,"oneEuroMinCutoff":0.8,"oneEuroBeta":0.05,"oneEuroDerivativeCutoff":1},
+         "calibration":{"yawDegreesPerMillimeter":1.7,"pitchDegreesPerMillimeter":-2},
+         "pitchDriftTimeConstant":30,"maxPredictionInterval":0.05}
+        """
+        let cfg = try JSONDecoder().decode(SonarConfiguration.self, from: Data(old.utf8))
+        XCTAssertEqual(cfg.leftFrequencies, [19_000, 20_000])
+        XCTAssertEqual(cfg.calibration.yawDegreesPerMillimeter, 1.7)
+        XCTAssertNil(cfg.calibration.yawRightDegreesPerMillimeter)
+        XCTAssertEqual(cfg.toneWeighting, .equal)
+        XCTAssertEqual(cfg.noiseBurstThresholdDB, 10)
+        let round = try JSONDecoder().decode(SonarConfiguration.self, from: JSONEncoder().encode(cfg))
+        XCTAssertEqual(round, cfg)
+    }
+
+    /// Left and right turns can have different scales.
+    func testSeparateRightTurnScale() {
+        var config = SonarConfiguration()
+        config.calibration = SonarCalibration(yawDegreesPerMillimeter: 0.5, yawRightDegreesPerMillimeter: 0.4)
+        var sim = MicSimulator(configuration: config)   // renders with 0.5 °/mm both ways
+        sim.seed = 7
+        let truth: (Double) -> Double = { t in -smoothTurn(t, start: 0.6, duration: 0.5, degrees: 20) }
+        let samples = sim.render(duration: 2, yawDegrees: truth)
+        let processor = SonarPoseProcessor(configuration: config, sampleRate: sim.sampleRate)
+        let run = runProcessor(processor, samples: samples)
+        XCTAssertEqual(run.poses.last!.yawDegrees, -16, accuracy: 0.8, "right turn uses the right scale (0.4/0.5 × 20°)")
+    }
+
+    /// Default tones stay within the glasses' flat band and ≥ 200 Hz apart (Hann window).
+    func testDefaultTonesFitGlassesAndWindow() {
+        let tones = SonarConfiguration().allFrequencies.sorted()
+        XCTAssertLessThanOrEqual(tones.last!, 19_500)
+        for (a, b) in zip(tones, tones.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, 200) }
     }
 }
