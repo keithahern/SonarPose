@@ -32,12 +32,14 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
         case microphonePermissionDenied
         case noMicrophone
         case noAudioOutput
+        case notRunning
 
         public var errorDescription: String? {
             switch self {
             case .microphonePermissionDenied: return "Microphone access was denied."
             case .noMicrophone: return "No microphone input is available."
             case .noAudioOutput: return "No audio output is available."
+            case .notRunning: return "Start the tracker first."
             }
         }
     }
@@ -107,6 +109,7 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
 
     // Processing-queue state
     private var processor: SonarPoseProcessor?
+    private var recorder: SonarRecorder?
     private var lastDiagnosticsTime = 0.0
     private var lastLevelAdjustTime = 0.0
     private var timer: DispatchSourceTimer?
@@ -179,7 +182,55 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
     }
 
     public func recenter() {
-        queue.async { self.processor?.recenter() }
+        queue.async {
+            self.processor?.recenter()
+            self.recorder?.mark("recenter", hostTime: self.processor?.latestDiagnostics?.timestamp ?? CACurrentMediaTime())
+        }
+    }
+
+    // MARK: - Recording
+
+    /// Records raw mic audio, the poses and events to a folder, for replaying
+    /// later through `SonarRecording.replay` (tuning on real data, bug reports).
+    /// About 11.5 MB a minute. Starts with the next audio buffer; the tracker
+    /// must be running. The folder must not already hold a recording.
+    public func startRecording(to directory: URL, notes: [String: String] = [:]) throws {
+        try queue.sync {
+            guard let processor else { throw TrackerError.notRunning }
+            try recorder?.finish()
+            var notes = notes
+            let route = currentRoute
+            notes["output"] = notes["output"] ?? route.outputs.joined(separator: "; ")
+            notes["input"] = notes["input"] ?? route.inputs.joined(separator: "; ")
+            notes["systemVolume"] = String(format: "%.2f (misreported for some routes)", route.systemVolume)
+            notes["toneLevelDB"] = String(format: "%.1f", shared.withLock { $0.toneLevelDB })
+            recorder = try SonarRecorder(directory: directory, configuration: processor.configuration,
+                                         sampleRate: processor.sampleRate, notes: notes)
+        }
+    }
+
+    /// Finishes the recording; returns its folder.
+    @discardableResult
+    public func stopRecording() throws -> URL? {
+        try queue.sync {
+            defer { recorder = nil }
+            try recorder?.finish()
+            return recorder?.directory
+        }
+    }
+
+    public var isRecording: Bool { queue.sync { recorder != nil } }
+
+    /// Adds a pose from an independent source (face tracking, AirPods…) to the
+    /// recording, to judge sonar against. Timestamps on the host clock.
+    public func recordReference(_ pose: HeadPose, source: String) {
+        queue.async { self.recorder?.appendReference(pose, source: source) }
+    }
+
+    /// Adds an app event (e.g. "look_left") to the recording.
+    public func recordMark(_ event: String) {
+        let t = CACurrentMediaTime()
+        queue.async { self.recorder?.mark(event, hostTime: t) }
     }
 
     // MARK: - Calibration & tuning
@@ -205,7 +256,10 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
 
     /// Change jitter/latency trade-off live.
     public func setSmoothing(_ smoothing: SmoothingConfiguration) {
-        queue.async { self.processor?.updateSmoothing(smoothing) }
+        queue.async {
+            self.processor?.updateSmoothing(smoothing)
+            self.recorder?.mark("smoothing_changed", hostTime: CACurrentMediaTime())
+        }
     }
 
     /// Choose which built-in mic listens (try each for the best SNR in a pocket).
@@ -336,9 +390,12 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
     private func processPending() {
         guard let processor else { return }
         var newest: HeadPose?
+        let recorder = self.recorder
         ring.drain { buffer, index, hostTime in
+            recorder?.append(buffer, firstSampleIndex: index, firstSampleHostTime: hostTime)
             for pose in processor.process(buffer, firstSampleIndex: index, firstSampleHostTime: hostTime) {
                 poseBroadcaster.yield(pose)
+                recorder?.appendPose(pose)
                 newest = pose
             }
         }
@@ -374,7 +431,11 @@ public final class SonarHeadTracker: HeadPoseSource, @unchecked Sendable {
             s.toneLevelDB = level
             return s.synth
         }
-        if let synth { synth.levelDB = shared.withLock { $0.toneLevelDB } }
+        if let synth {
+            let level = shared.withLock { $0.toneLevelDB }
+            synth.levelDB = level
+            recorder?.mark(String(format: "toneLevelDB=%.1f", level), hostTime: d.timestamp)
+        }
     }
 
     // Real-time closures are built in static functions so they capture only

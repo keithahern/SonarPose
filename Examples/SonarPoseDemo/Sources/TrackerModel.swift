@@ -43,6 +43,8 @@ final class TrackerModel: ObservableObject {
     @Published var route: SonarHeadTracker.AudioRoute?
     @Published var history: [YawSample] = []
     @Published var calibrationMessage: String?
+    @Published var recordingName: String?
+    @Published var recordingStatus: String?
     @Published var preset: SmoothingPreset = .standard {
         didSet { sonar.setSmoothing(preset.configuration) }
     }
@@ -61,6 +63,8 @@ final class TrackerModel: ObservableObject {
     var activeSource: HeadPoseSource { source == .sonar ? sonar : airPods }
 
     private var updatesTask: Task<Void, Never>?
+    private var referenceTask: Task<Void, Never>?
+    private var airPodsForReference = false
     private static let calibrationKey = "SonarPose.calibration"
 
     init() {
@@ -88,13 +92,69 @@ final class TrackerModel: ObservableObject {
     }
 
     func stop() {
+        stopRecording()
         activeSource.stop()
         updatesTask?.cancel()
         updatesTask = nil
         isRunning = false
     }
 
+    // MARK: - Recording (for replaying on a Mac: swift run sonarpose-replay <folder>)
+
+    /// Records raw mic audio to Documents/recordings/<date>. If AirPods are
+    /// connected, their head pose is recorded alongside as a reference.
+    func startRecording() async {
+        guard source == .sonar, isRunning, recordingName == nil else { return }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let name = formatter.string(from: Date())
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("recordings").appendingPathComponent(name)
+        do {
+            try sonar.startRecording(to: dir, notes: ["app": "SonarPoseDemo", "smoothing": preset.rawValue])
+            recordingName = name
+            recordingStatus = "Recording \(name)…"
+        } catch {
+            recordingStatus = "Can't record: \(error.localizedDescription)"
+            return
+        }
+        // AirPods as a reference, if they're connected and allowed.
+        do {
+            try await airPods.start()
+            airPodsForReference = true
+            airPods.recenter()
+            referenceTask = Task { [weak self] in
+                guard let stream = self?.airPods.poseUpdates() else { return }
+                for await pose in stream {
+                    guard let self else { return }
+                    self.sonar.recordReference(pose, source: "airpods")
+                }
+            }
+            recordingStatus = "Recording \(name) with AirPods reference…"
+        } catch {
+            recordingStatus = "Recording \(name) (no AirPods reference: \(error.localizedDescription))"
+        }
+    }
+
+    func stopRecording() {
+        guard recordingName != nil else { return }
+        referenceTask?.cancel()
+        referenceTask = nil
+        if airPodsForReference { airPods.stop(); airPodsForReference = false }
+        do {
+            try sonar.stopRecording()
+            recordingStatus = "Saved \(recordingName!) in Documents/recordings"
+        } catch {
+            recordingStatus = "Saving failed: \(error.localizedDescription)"
+        }
+        recordingName = nil
+    }
+
+    /// Adds a marker to the recording (e.g. "look left").
+    func mark(_ event: String) { sonar.recordMark(event) }
+
     func recenter() {
+        sonar.recordMark("recenter_button")
         activeSource.recenter()
         history.removeAll()
     }

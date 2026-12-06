@@ -160,6 +160,28 @@ try tracker.useMicrophone(.front)    // try each mic for the best pocket SNR
 for await d in tracker.diagnosticsUpdates() { /* per-tone SNR, raw vs smoothed yaw… */ }
 ```
 
+### Recording and replay
+
+Record the raw mic audio on the phone, then replay it on a Mac through any configuration and
+score it. That's how to tune on real data, and how to report a tracking bug.
+
+```swift
+try tracker.startRecording(to: folder)                    // ~11.5 MB a minute
+tracker.recordReference(airPodsPose, source: "airpods")   // optional: a pose to judge against
+tracker.recordMark("look_left")                           // optional: your own markers
+try tracker.stopRecording()
+```
+
+```sh
+swift run sonarpose-replay <folder>                       # jitter, tracking, error vs reference
+swift run sonarpose-replay <folder> --smoothing relaxed --csv out.csv
+```
+
+The demo app's **Record** button does this, using AirPods as the reference when they're
+connected; recordings appear in the Files app. A recording is plain files (`audio.wav`, CSVs,
+`meta.json`), so Python can read it too. In code, `SonarRecording(directory:).replay(configuration:)`
+replays one.
+
 ### Playing alongside Spotify and other audio
 
 - **Never pauses or lowers other apps.** The session is always mixable
@@ -218,6 +240,10 @@ SDK and demo for iOS on a macOS runner.
 - [ ] Test with the phone in a pocket (device tests so far had it propped up in front).
 - [ ] Rename the bundle IDs in the example from `com.example`.
 - [ ] Check the trademark position before using any glasses brand name in the product name or marketing.
+
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md).
 
 ## Known limits
 

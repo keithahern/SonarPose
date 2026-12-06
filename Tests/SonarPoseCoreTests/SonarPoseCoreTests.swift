@@ -270,6 +270,20 @@ final class DeviceFindingsTests: XCTestCase {
                      run.poses.last!.yawDegrees, r2.poses.last!.yawDegrees))
     }
 
+    /// A cough in the middle of a turn: the head moves ~10° while tracking is
+    /// held. Afterwards it must not be a wavelength out (found by replaying
+    /// a recording with `sonarpose-replay`).
+    func testNoiseBurstDuringTurn() {
+        let config = SonarConfiguration()
+        var sim = MicSimulator(configuration: config)
+        sim.noiseBurst = (start: 1.0, end: 1.5, sigma: 0.3)
+        // Steady 16°/s turn from 0.5 s to 2.0 s, then hold at 24°.
+        let truth: (Double) -> Double = { t in 16 * min(max(t - 0.5, 0), 1.5) }
+        let samples = sim.render(duration: 3, yawDegrees: truth)
+        let run = runProcessor(SonarPoseProcessor(configuration: config, sampleRate: sim.sampleRate), samples: samples)
+        XCTAssertEqual(run.poses.last!.yawDegrees, 24, accuracy: 1.5, "no wavelength slip after the burst")
+    }
+
     /// Settings saved by 0.1.0 (no new keys) still load, with new defaults filled in.
     func testDecodesConfigurationSavedByOlderVersion() throws {
         let old = """

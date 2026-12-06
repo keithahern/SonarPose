@@ -92,6 +92,8 @@ public final class SonarPoseProcessor {
     private var toneWeight: [Double]         // 0…1, ramps with validity
     private var burst: NoiseBurstDetector
     private var inBurst = false
+    /// Hops the trackers have missed (rolled back + held) during a burst.
+    private var missedHops = 0
     /// Tracking state from recent hops. A burst is only detected a few hops
     /// after it starts, and those hops can slip a tone by a whole wavelength;
     /// on detection the trackers roll back to before the burst.
@@ -299,12 +301,20 @@ public final class SonarPoseProcessor {
         // for over a second and make every tone look lost afterwards); then
         // each tone continues from its last phase.
         if burst.update(noiseDB: 20 * log10(max(m[toneCount].amplitude, 1e-12))) {
-            if !inBurst, let before = history.first { restore(before) }
+            if !inBurst {
+                missedHops = 0
+                if let before = history.first { restore(before); missedHops = history.count }
+            }
+            missedHops += 1
             inBurst = true
             history.removeAll(keepingCapacity: true)
             let held = max((noisePower ?? instantNoise).squareRoot(), 1e-9)
             return heldPose(time: t, measurements: m, noiseAmp: held)
         }
+        // Back from a burst: the head kept moving while the trackers were held,
+        // so predict across the whole gap (filters coast at their velocity),
+        // or a turn during a cough can slip a tone by a wavelength.
+        let gap = inBurst ? Double(missedHops) * dt : 0
         inBurst = false
         if historyDepth > 0 {
             if history.count >= historyDepth { history.removeFirst() }
@@ -320,8 +330,8 @@ public final class SonarPoseProcessor {
         let floorM = smoothing.measurementNoiseFloorMM / 1000
 
         if smoothing.kalmanEnabled {
-            diffFilter.predict(dt: dt)
-            commonFilter.predict(dt: dt)
+            diffFilter.predict(dt: dt + gap)
+            commonFilter.predict(dt: dt + gap)
         }
         let haveState = diffFilter.isInitialized && commonFilter.isInitialized
         let vL = commonFilter.v + diffFilter.v / 2
@@ -355,7 +365,7 @@ public final class SonarPoseProcessor {
             let velocity = smoothing.kalmanEnabled ? (side == 0 ? vL : vR) : 0
             let rebaseTarget: Double? = haveState ? (side == 0 ? estL : estR) : nil
             let d = trackers[i].update(phase: m[i].phase, valid: valid, velocity: velocity,
-                                       dt: dt, rebaseTo: rebaseTarget,
+                                       dt: dt + gap, rebaseTo: rebaseTarget,
                                        continuous: !cfg.rebaseReturningTones,
                                        snrDB: snrDB, pauseSNRDB: cfg.tonePauseSNRDB)
             if toneWeight[i] > 0 {

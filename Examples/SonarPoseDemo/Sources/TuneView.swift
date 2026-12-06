@@ -44,6 +44,21 @@ struct TuneView: View {
             if let error = model.errorMessage {
                 Text(error).foregroundStyle(.red)
             }
+            if model.source == .sonar {
+                HStack {
+                    Button(model.recordingName == nil ? "Record" : "Stop recording") {
+                        Task { if model.recordingName == nil { await model.startRecording() } else { model.stopRecording() } }
+                    }
+                    .disabled(!model.isRunning)
+                    if model.recordingName != nil {
+                        Spacer()
+                        Button("Mark") { model.mark("mark") }
+                    }
+                }
+                if let status = model.recordingStatus {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

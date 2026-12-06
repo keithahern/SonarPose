@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Recording and replay** (roadmap #1): `SonarHeadTracker.startRecording(to:)` /
+  `stopRecording()` / `recordReference(_:source:)` / `recordMark(_:)` save raw mic audio, poses,
+  events and reference poses. `SonarRecorder` and `SonarRecording` (core) write and replay them, with
+  dropouts and recentres reproduced exactly.
+- `sonarpose-replay` command-line tool: replays a recording on the Mac with any configuration
+  and scores jitter, tracking, and error and drift against the reference.
+- Demo: **Record** and **Mark** buttons; AirPods recorded as the reference when connected.
+- Fix: a cough in the middle of a turn could leave a tone a wavelength out (several degrees of
+  permanent offset). The filters now carry the head's motion across the hold. Found by replaying
+  a recording with the new tool.
+- `ROADMAP.md`.
+
 ## 0.2.0
 
 Defaults and behaviour from on-device testing (VITURE Pro 2 + iPhone, the

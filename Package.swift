@@ -16,6 +16,8 @@ let package = Package(
     targets: [
         .target(name: "SonarPoseCore"),
         .target(name: "SonarPose", dependencies: ["SonarPoseCore"]),
+        // Replays a recording on the Mac and scores it: swift run sonarpose-replay <folder>
+        .executableTarget(name: "sonarpose-replay", dependencies: ["SonarPoseCore"]),
         .testTarget(name: "SonarPoseCoreTests", dependencies: ["SonarPoseCore"]),
     ]
 )

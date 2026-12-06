@@ -28,5 +28,7 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Listens for inaudible tones from your glasses to track your head."
         INFOPLIST_KEY_NSMotionUsageDescription: "Uses AirPods head tracking as an alternative head tracker."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIFileSharingEnabled: YES          # recordings visible in the Files app
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
