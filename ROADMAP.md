@@ -77,3 +77,39 @@ plays from the glasses. (Drift's roadmap section 4 covers the app side.)
 - DocC documentation; Swift 6 concurrency.
 - Frequency-response profiles for other glasses (XREAL, Rokid).
 - Ports: the core is plain Swift (macOS already runs the tests); Android.
+
+## Low priority: Apple Watch
+
+Ideas from 2026-12-06. Unclear that any of them improve sonar head tracking, so they're parked.
+
+### Most promising: a hand-driven pointer, with pinch to tap (perhaps its own SDK)
+
+Not head tracking, so it may belong in a separate SDK that sits alongside SonarPose.
+- **Pointer:** the wrist's direction as a ray in the glasses' view, like a basic VR controller.
+  Up/down and tilt come from the Watch's motion sensors against gravity. Yaw drifts, so recentre
+  the Watch and the head tracker together, pointing at the same spot ahead.
+- **Tap:** thumb-and-finger touch as a UI click. Options:
+  - watchOS's own double tap (Series 9 / Ultra 2 and later) only activates a button in the
+    Watch app's UI (`handGestureShortcut`), so the Watch app must be open with its screen on.
+  - A custom pinch detector on the Watch's accelerometer and gyro (a small Core ML model), as
+    AssistiveTouch does. Works on more models and without the system gesture, but needs training data.
+- **Latency:** Watch-to-phone messages (WatchConnectivity) typically take ~50–200 ms. Fine for
+  selecting things; check whether the pointer feels sluggish.
+
+### Watch strapped to the head as a test reference
+
+A small Watch app logs motion at up to 100 Hz; the log is matched to a sonar recording afterwards
+(a "watch" reference source in the #1 format). Like the AirPods reference, but it never touches the
+phone's audio route. Test-only.
+
+### Watch as a sound source or listener: probably not possible
+
+- Watch mic hearing the glasses' tones (hand position relative to the head): the mic likely records
+  at 16 kHz, too low for 17–19.5 kHz tones.
+- Watch speaker playing tones for the phone: unlikely to reproduce 17–19.5 kHz, watchOS limits
+  speaker playback, and it would track the wrist, not the head.
+- Worth a 10-minute test each before ruling them out.
+
+Related, not Watch: if iOS exposes the glasses' own microphones over USB, a tone from the phone's
+speaker heard by the glasses would measure head-to-phone distance directly (better pitch, clock
+drift correction). Check next time the glasses are plugged in.
