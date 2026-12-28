@@ -30,7 +30,7 @@ targets:
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: YOUR_TEAM_ID
+        DEVELOPMENT_TEAM: ${SONAR_TEAM}   # your Apple team id; or pick the team in Xcode
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Listens for the inaudible tones played through your glasses to measure head movement."
         INFOPLIST_KEY_NSCameraUsageDescription: "Face tracking measures your head direction as a reference for testing the sonar."

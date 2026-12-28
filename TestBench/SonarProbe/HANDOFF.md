@@ -27,7 +27,7 @@ Read this first, then README.md.
   unsigned) **builds clean, zero errors/warnings** — also under Swift 6 mode
   and MainActor default isolation. The earlier "errors" were not reproduced.
 - project.yml now sets bundle ID `com.keithahern.sonarprobe` and
-  DEVELOPMENT_TEAM `YOUR_TEAM_ID` (personal team "Keith Ahern").
+  takes DEVELOPMENT_TEAM from the `SONAR_TEAM` environment variable.
   Installed and launched on the iPhone 16 on 2026-12-03. Rebuild/install with:
   `xcodebuild -project SonarProbe.xcodeproj -scheme SonarProbe -destination 'id=<your-device-id>' -allowProvisioningUpdates build`
   then `xcrun devicectl device install app --device <your-device-id> <path>/SonarProbe.app`.
