@@ -89,9 +89,7 @@ Presets: `.responsive`, default, `.steady`, `.relaxed` (lying still, winding dow
 
 ## Install
 
-SonarPose is a Swift package (iOS 17+). The repository is **private**, so Xcode
-needs a GitHub account with access to it: Xcode → Settings → Accounts → add
-your GitHub account.
+SonarPose is a Swift package (iOS 17+).
 
 ### In an Xcode project
 
@@ -259,13 +257,6 @@ cd Examples/SonarPoseDemo && xcodegen generate && open SonarPoseDemo.xcodeproj
 CI (`.github/workflows/ci.yml`) runs the core tests on Linux and builds the
 SDK and demo for iOS on a macOS runner.
 
-## Before releasing
-
-- [x] Test the DSP on a real device with the glasses (via SonarProbe).
-- [ ] Test with the phone in a pocket (device tests so far had it propped up in front).
-- [ ] Rename the bundle IDs in the example from `com.example`.
-- [ ] Check the trademark position before using any glasses brand name in the product name or marketing.
-
 ## Roadmap
 
 See [ROADMAP.md](ROADMAP.md).
@@ -294,4 +285,6 @@ See [ROADMAP.md](ROADMAP.md).
 
 ## License
 
-Proprietary. All rights reserved. See [LICENSE](LICENSE).
+[MIT](LICENSE): use it for anything, including commercial work, as long as you keep the copyright notice.
+
+SonarPose is an independent project, not affiliated with or endorsed by VITURE or Apple.

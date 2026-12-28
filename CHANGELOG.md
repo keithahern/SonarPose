@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Now under the MIT licence.
+
 ## 0.3.0
 
 Steadier tracking, found by replaying real recordings from the glasses.
