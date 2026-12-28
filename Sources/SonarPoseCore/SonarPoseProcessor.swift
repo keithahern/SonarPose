@@ -464,12 +464,17 @@ public final class SonarPoseProcessor {
         let yawScale = cal.yawScale(forDifferenceMM: diffMM)
         var yaw = yawScale * diffMM
         var pitch = cal.pitchDegreesPerMillimeter * commonMM
+        var yawVel = yawScale * diffFilter.v * 1000
+        var pitchVel = cal.pitchDegreesPerMillimeter * (commonFilter.v - driftRate) * 1000
         if smoothing.oneEuroEnabled {
+            // Predict with the slope of the smoothed angle. The Kalman speed is much noisier, and
+            // 30 ms of it put back nearly all the jitter the smoothing had removed.
+            let lastYaw = yawSmoother.value, lastPitch = pitchSmoother.value
             yaw = yawSmoother.filter(yaw, dt: dt)
             pitch = pitchSmoother.filter(pitch, dt: dt)
+            yawVel = (yaw - (lastYaw ?? yaw)) / (dt + gap)
+            pitchVel = (pitch - (lastPitch ?? pitch)) / (dt + gap)
         }
-        let yawVel = yawScale * diffFilter.v * 1000
-        let pitchVel = cal.pitchDegreesPerMillimeter * (commonFilter.v - driftRate) * 1000
         if smoothing.stillnessLockDegrees != nil {
             let yawSpeed = yawScale * slowDiffVelocity * 1000
             let pitchSpeed = cal.pitchDegreesPerMillimeter * (slowCommonVelocity - driftRate) * 1000

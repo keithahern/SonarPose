@@ -16,6 +16,9 @@ public struct OneEuroFilter: Sendable {
         self.derivativeCutoff = derivativeCutoff
     }
 
+    /// The last output.
+    var value: Double? { lastValue }
+
     public mutating func reset(to value: Double? = nil) {
         lastValue = value
         lastDerivative = 0
