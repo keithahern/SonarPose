@@ -18,6 +18,15 @@ struct SplitMix64: RandomNumberGenerator {
     }
 }
 
+/// A reflected copy of every tone. Its path starts `extraMetres` longer than the direct one and follows
+/// the head by different amounts, so the two drift in and out of step as the head moves.
+struct Echo {
+    var gain: Double
+    var extraMetres: Double
+    var yawFollow: Double
+    var commonFollow: Double
+}
+
 /// Synthesises what the phone mic hears for a given head motion.
 struct MicSimulator {
     var configuration: SonarConfiguration
@@ -35,6 +44,8 @@ struct MicSimulator {
     var toneGain: ((Int, Double) -> Double)?
     /// Broadband noise burst (e.g. a cough): (start, end) seconds and extra noise std.
     var noiseBurst: (start: Double, end: Double, sigma: Double)?
+    /// Reflections of each tone, added to the direct sound.
+    var echoes: [Echo] = []
     var seed: UInt64 = 42
 
     /// yawDegrees(t), pitchMM common path change(t) in mm.
@@ -63,6 +74,11 @@ struct MicSimulator {
                 let d = k < leftCount ? dL : dR
                 let a = toneAmplitude * (toneGain?(k, t) ?? 1)
                 x += a * cos(2 * .pi * Double(f) * (t - d / c) + initialPhases[k])
+                let half = k < leftCount ? diff / 2 : -diff / 2
+                for e in echoes {
+                    let path = e.extraMetres + e.commonFollow * common + e.yawFollow * half
+                    x += a * e.gain * cos(2 * .pi * Double(f) * (t - path / c) + initialPhases[k])
+                }
             }
             x += rng.gaussian() * noiseSigma
             if let b = noiseBurst, t >= b.start, t < b.end { x += rng.gaussian() * b.sigma }
