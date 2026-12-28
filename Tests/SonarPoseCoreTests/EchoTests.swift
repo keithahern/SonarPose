@@ -39,7 +39,7 @@ final class EchoTests: XCTestCase {
         sim.echoes = [Echo(gain: 0.4, extraMetres: 0.35, yawFollow: -0.6, commonFollow: 0.5)]
         let samples = sim.render(duration: 5, yawDegrees: { $0 < 1 ? 0 : 30 * sin(.pi / 2 * ($0 - 1)) })
         let run = runProcessor(SonarPoseProcessor(configuration: config, sampleRate: sim.sampleRate), samples: samples)
-        let lastYaw = run.poses.last?.yawDegrees ?? 0
-        XCTAssertEqual(lastYaw, 0, accuracy: 1.5)
+        XCTAssertTrue(run.poses.last!.isTracking)
+        XCTAssertEqual(run.poses.last!.yawDegrees, 0, accuracy: 1.5)
     }
 }
