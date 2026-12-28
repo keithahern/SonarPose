@@ -578,6 +578,8 @@ struct PhaseTracker {
     private var paused = false
     private var resumeCount = 0        // consecutive hops above the resume level
     private var sideAtPause: Double?   // side estimate (m) when paused
+    /// Last reading while the tone was valid. Later hops, up to the pause, may be noise.
+    private var lastGood: (phase: Double, unwrapped: Double, side: Double?)?
 
     init(wavelength: Double) { self.wavelength = wavelength }
 
@@ -589,6 +591,7 @@ struct PhaseTracker {
         lastPhase = nil
         paused = false
         sideAtPause = nil
+        lastGood = nil
     }
 
     /// - velocity: predicted path-length rate (m/s) to guide unwrapping.
@@ -623,6 +626,11 @@ struct PhaseTracker {
             if snrDB < pauseSNRDB {
                 paused = true
                 sideAtPause = rebaseTo
+                if let good = lastGood {
+                    lastPhase = good.phase
+                    unwrapped = good.unwrapped
+                    sideAtPause = good.side
+                }
                 wasValid = false
                 return displacement
             }
@@ -632,6 +640,7 @@ struct PhaseTracker {
             unwrapped += d + predicted
             lastPhase = phase
             wasValid = valid
+            if valid { lastGood = (phase, unwrapped, rebaseTo) }
             return displacement
         }
         guard valid else {
