@@ -250,7 +250,9 @@ public final class SonarPoseProcessor {
                     hopCounter = 0
                     nextIndex = firstSampleIndex
                     // Up to 0.25 s the filters can coast across the gap, so the tones keep their phase.
-                    resumingFromDropout = Double(gap) / sampleRate <= 0.25
+                    // Counted from the last analysed window, so repeated dropouts add up.
+                    let missed = lastHopEnd.map { Double(firstSampleIndex - $0) / sampleRate } ?? .infinity
+                    resumingFromDropout = missed <= 0.25
                     for i in trackers.indices where !resumingFromDropout {
                         trackers[i].invalidate(); toneValid[i] = false; toneGoodCount[i] = 0; toneWeight[i] = 0
                     }
