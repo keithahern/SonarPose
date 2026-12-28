@@ -71,6 +71,11 @@ public final class SonarPoseProcessor {
     private var filled = 0
     private var hopCounter = 0
     private var nextIndex: Int64?
+    /// Index just after the last analysed window, to measure a dropout.
+    private var lastHopEnd: Int64?
+    private var resumingFromDropout = false
+    /// Time (s) missed in a dropout, not yet passed to the filters.
+    private var dropoutGap = 0.0
 
     // Tracking
     private var trackers: [PhaseTracker]
@@ -232,7 +237,7 @@ public final class SonarPoseProcessor {
         if let expected = nextIndex {
             if firstSampleIndex > expected {
                 let gap = firstSampleIndex - expected
-                if gap <= Int64(windowSize * 4) {
+                if gap <= Int64(hopSize) {
                     // Short dropout: fill with silence, keep phase lock.
                     for g in 0..<Int(gap) {
                         let idx = expected + Int64(g)
@@ -244,7 +249,9 @@ public final class SonarPoseProcessor {
                     filled = 0
                     hopCounter = 0
                     nextIndex = firstSampleIndex
-                    for i in trackers.indices {
+                    // Up to 0.25 s the filters can coast across the gap, so the tones keep their phase.
+                    resumingFromDropout = Double(gap) / sampleRate <= 0.25
+                    for i in trackers.indices where !resumingFromDropout {
                         trackers[i].invalidate(); toneValid[i] = false; toneGoodCount[i] = 0; toneWeight[i] = 0
                     }
                 }
@@ -279,6 +286,11 @@ public final class SonarPoseProcessor {
         nextIndex = index + 1
         guard hopCounter >= hopSize, filled == windowSize else { return nil }
         hopCounter = 0
+        if resumingFromDropout, let last = lastHopEnd {
+            dropoutGap = max(0, Double(index + 1 - last - Int64(hopSize)) / sampleRate)
+        }
+        resumingFromDropout = false
+        lastHopEnd = index + 1
         let start = index + 1 - Int64(windowSize)
         let pos = ringPos
         let ringCopy = ring
@@ -314,7 +326,8 @@ public final class SonarPoseProcessor {
         // Back from a burst: the head kept moving while the trackers were held,
         // so predict across the whole gap (filters coast at their velocity),
         // or a turn during a cough can slip a tone by a wavelength.
-        let gap = inBurst ? Double(missedHops) * dt : 0
+        let gap = (inBurst ? Double(missedHops) * dt : 0) + dropoutGap
+        dropoutGap = 0
         inBurst = false
         if historyDepth > 0 {
             if history.count >= historyDepth { history.removeFirst() }
