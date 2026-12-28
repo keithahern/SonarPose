@@ -2,6 +2,8 @@
 
 Head tracking for XR glasses on iPhone with **no extra hardware**.
 
+![A head turning, with the angle SonarPose hears drawn against AirPods head tracking](docs/demo.gif)
+
 SonarPose plays inaudible tones through the glasses' left and right speakers
 and listens with the iPhone's own microphone (phone in a shirt or suit pocket).
 As your head turns, one speaker gets closer to the phone and the other farther
@@ -15,6 +17,28 @@ can fall back to AirPods with no other code changes.
 > against simulated signals. Its 0.2.0 defaults come from on-device testing
 > with VITURE Pro 2 glasses and an iPhone (the SonarProbe test bench in
 > [`TestBench/SonarProbe`](TestBench/SonarProbe); see its `HANDOFF.md`).
+
+## How accurate is it?
+
+| | Result |
+|---|---|
+| **Turning your head** | **Within 5° of AirPods 69% of the time**, typically about 4° off, worst 12° |
+| **Holding still** | Stays within about 1°, with 0.03° of shake |
+| **Lag** | About 16 ms, after looking 30 ms ahead |
+| **Coughs and loud noises** | Can throw it far off (59° at worst); recentre |
+| **Looking up and down** | Experimental, not scored |
+
+That's good enough for a steady virtual screen or a scene to look around in. It is not a
+replacement for a real motion sensor.
+
+*How this was measured (0.3.0):* one person, one session on 28 December 2026, VITURE glasses, iPhone 16
+propped up in front, about a minute still and two minutes of ±30° turns, zeroed once at the start. The
+reference was AirPods head tracking, corrected for its own drift (7.5° a minute, measured in the still
+recording). Each figure is the middle result of 12 replays with slightly shifted timing; the 69% ranged from
+49% to 79%. Expect different numbers with other glasses, rooms and phone positions.
+
+Score your own: record in the demo app with AirPods in, then `swift run sonarpose-replay <folder>`. The tool
+doesn't correct for AirPods drift, so keep recordings short.
 
 ## How it works
 
@@ -72,7 +96,7 @@ your GitHub account.
 
 1. **File → Add Package Dependencies…**
 2. Paste `https://github.com/keithahern/SonarPose.git`
-3. Dependency rule: **Up to Next Major Version** from `0.2.0` (or **Branch: main**
+3. Dependency rule: **Up to Next Major Version** from `0.3.0` (or **Branch: main**
    while it's changing fast).
 4. Add the **SonarPose** library to your app target.
 
@@ -80,7 +104,7 @@ your GitHub account.
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/keithahern/SonarPose.git", from: "0.2.0"),
+    .package(url: "https://github.com/keithahern/SonarPose.git", from: "0.3.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
@@ -95,7 +119,7 @@ targets: [
 packages:
   SonarPose:
     url: https://github.com/keithahern/SonarPose.git
-    from: 0.2.0
+    from: 0.3.0
 targets:
   MyApp:
     dependencies:
@@ -256,9 +280,16 @@ See [ROADMAP.md](ROADMAP.md).
 - After large look-aways (~50°, beyond the calibrated range) tracking can come
   back 5–17° off; recentre.
 - Tracking is relative: it needs recentring and has no absolute heading.
-- Pitch is experimental; roll is not measured.
+- Turns are typically about 4° off. Echoes make single tones lose or gain whole wavelengths, about 2.4° each time.
+- Pitch is experimental: it under-reads, most of all looking down. Roll is not measured.
 - The demo mirrors the phone screen to the glasses. A production app should
   render to the external display scene directly.
+
+## Credits
+
+- **Idea and direction, and testing on the glasses:** Keith Ahern
+- **Code:** Claude (Anthropic), with Qwen running locally for smaller pieces: many of the unit tests, the
+  echo simulator, and the dropout and lost-tone fixes, all reviewed by Claude
 
 ## License
 

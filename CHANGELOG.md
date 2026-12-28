@@ -1,7 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+Steadier tracking, found by replaying real recordings from the glasses.
+
+- **No more jumps while still.** Echoes leave the tones whole wavelengths apart after a few turns, so each tone
+  fading in or out moved the view (up to 1.8° in 20 ms). The average now holds through the change (0.06°).
+- **Prediction no longer adds jitter.** It uses the speed of the smoothed angle: 0.30° of shake became 0.03°, with the same lag.
+- **Pitch direction fixed.** The default `pitchDegreesPerMillimeter` is now +0.3 (was −2.0, backwards and about seven
+  times too strong). It is an estimate. Calibrations saved by earlier versions keep the old value: recalibrate, or set it.
+- **Dropped audio** up to 0.25 s keeps the head angle.
+- A lost tone resumes from its last good reading.
+- A nil `noiseBurstThresholdDB` is saved as off instead of coming back as 10 dB.
+- Recordings longer than 6.2 hours no longer crash when they finish.
+- An accuracy score in the README and in `sonarpose-replay`.
+- Demo: the AirPods reference is zeroed after it settles.
+- Tests: a benchmark, simulated echoes and many more unit tests (92 in all).
 - **Recording and replay** (roadmap #1): `SonarHeadTracker.startRecording(to:)` /
   `stopRecording()` / `recordReference(_:source:)` / `recordMark(_:)` save raw mic audio, poses,
   events and reference poses. `SonarRecorder` and `SonarRecording` (core) write and replay them, with
