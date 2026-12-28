@@ -5,7 +5,8 @@ Head tracking for XR glasses on iPhone with **no extra hardware**.
 ![A head turning, with the angle SonarPose hears drawn against AirPods head tracking](docs/demo.gif)
 
 SonarPose plays inaudible tones through the glasses' left and right speakers
-and listens with the iPhone's own microphone (phone in a shirt or suit pocket).
+and listens with the iPhone's own microphone. So far it has only been tested with
+the phone propped up in front of you; a pocket is the aim, but untested.
 As your head turns, one speaker gets closer to the phone and the other farther
 away; the tones' phase shifts reveal the movement. Your app's normal audio
 keeps playing, with the tones mixed in.
@@ -14,7 +15,7 @@ It also includes an **AirPods** head tracker behind the same protocol, so apps
 can fall back to AirPods with no other code changes.
 
 > **Status: experimental.** The signal-processing core is unit-tested
-> against simulated signals. Its 0.2.0 defaults come from on-device testing
+> against simulated signals. Its defaults come from on-device testing
 > with VITURE Pro 2 glasses and an iPhone (the SonarProbe test bench in
 > [`TestBench/SonarProbe`](TestBench/SonarProbe); see its `HANDOFF.md`).
 
