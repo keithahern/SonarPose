@@ -20,8 +20,9 @@ method is packaged as an open-source Swift SDK.
 angle from SonarPose (blue) and from AirPods (orange) over 20 s of a real recording, at normal speed. This
 stretch was chosen because its accuracy (68% within 5°) matches the whole recording.
 
-> **Status: experimental.** So far it has only been tested with the phone propped up in front of the wearer. Use in a
-> pocket is the aim, but it is untested.
+> **Status: experimental.** Accuracy has only been measured with the phone propped up in front of the wearer. In everyday
+> use it also works with the phone in other positions, including lying down or beside you (see
+> [3.2](#32-phone-position)). Use in a pocket is untested.
 
 **Contents:** [1 Introduction](#1-introduction) · [2 Method](#2-method) · [3 Evaluation](#3-evaluation) ·
 [4 Limitations](#4-limitations) · [5 Using the SDK](#5-using-the-sdk) · [Acknowledgements](#acknowledgements) ·
@@ -112,7 +113,18 @@ Expect different numbers with other people, glasses, rooms and phone positions. 
 AirPods in, then run `swift run sonarpose-replay <folder>`. The tool doesn't correct for AirPods drift, so keep
 recordings short.
 
-### 3.2 Simulated signals
+### 3.2 Phone position
+
+The phone doesn't have to be in front of you. In the author's own use, tracking still works with the phone in
+several positions, including lying down or beside the wearer. This is an observation from use, not a
+measurement: the figures in Table 2 are for a propped-up phone only. Position does affect the signal. In two early
+prototype runs with the phone flat on a table, the centre drifted by 10–20 mm (roughly 5–10°) in 30 s. The tracker has
+changed a lot since then, and those runs haven't been repeated.
+
+The scale from sound to angle also depends on where the phone sits, so recentre after moving it, and
+[recalibrate](#calibration) if turns look too big or too small.
+
+### 3.3 Simulated signals
 
 **Table 3.** Checks run by `swift test` on simulated signals, at low signal strength with small body movements.
 
