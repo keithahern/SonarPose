@@ -292,10 +292,13 @@ public struct SonarCalibration: Sendable, Codable, Equatable {
     /// differed by up to 30% on device. nil = same as `yawDegreesPerMillimeter`.
     public var yawRightDegreesPerMillimeter: Double?
     /// Degrees of pitch per mm of common-mode path change. Sign included.
+    /// On device (phone propped in front) looking down shortened the path by
+    /// 55–115 mm in 10 of 10 nods, so the sign is positive. The size assumes
+    /// those nods were about 25°; calibrate for a better value.
     public var pitchDegreesPerMillimeter: Double
 
     public init(yawDegreesPerMillimeter: Double = 0.5, yawRightDegreesPerMillimeter: Double? = nil,
-                pitchDegreesPerMillimeter: Double = -2.0) {
+                pitchDegreesPerMillimeter: Double = 0.3) {
         self.yawDegreesPerMillimeter = yawDegreesPerMillimeter
         self.yawRightDegreesPerMillimeter = yawRightDegreesPerMillimeter
         self.pitchDegreesPerMillimeter = pitchDegreesPerMillimeter
