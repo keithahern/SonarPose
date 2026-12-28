@@ -95,6 +95,8 @@ public final class SonarPoseProcessor {
     private var toneValid: [Bool]
     private var toneGoodCount: [Int]
     private var toneWeight: [Double]         // 0…1, ramps with validity
+    /// Per side (m): how far changes of weight alone would have moved the average.
+    private var handover = [0.0, 0.0]
     private var burst: NoiseBurstDetector
     private var inBurst = false
     /// Hops the trackers have missed (rolled back + held) during a burst.
@@ -357,6 +359,7 @@ public final class SonarPoseProcessor {
         var toneDiag: [SonarDiagnostics.Tone] = []
         toneDiag.reserveCapacity(toneCount)
         var sumW = [0.0, 0.0], sumWD = [0.0, 0.0], sumW2V = [0.0, 0.0]
+        var sumOldW = [0.0, 0.0], sumOldWD = [0.0, 0.0]   // the same readings with the previous hop's weights
         var bestSNR = [-200.0, -200.0]
         let fadeStep = cfg.toneFadeDuration > 0 ? dt / cfg.toneFadeDuration : 1
 
@@ -375,21 +378,24 @@ public final class SonarPoseProcessor {
             let valid = toneValid[i]
             // Fade the tone's weight towards 1 (valid) or 0, so joining or
             // leaving doesn't make the side average jump.
+            let previousWeight = toneWeight[i]
             toneWeight[i] += max(-fadeStep, min(fadeStep, (valid ? 1 : 0) - toneWeight[i]))
             bestSNR[side] = max(bestSNR[side], snrDB)
             let velocity = smoothing.kalmanEnabled ? (side == 0 ? vL : vR) : 0
             let rebaseTarget: Double? = haveState ? (side == 0 ? estL : estR) : nil
             let d = trackers[i].update(phase: m[i].phase, valid: valid, velocity: velocity,
-                                       dt: dt + gap, rebaseTo: rebaseTarget,
+                                       dt: dt + gap, rebaseTo: rebaseTarget, rebaseShift: handover[side],
                                        continuous: !cfg.rebaseReturningTones,
                                        snrDB: snrDB, pauseSNRDB: cfg.tonePauseSNRDB)
-            if toneWeight[i] > 0 {
+            if toneWeight[i] > 0 || previousWeight > 0 {
                 let sigmaPhase = max(noiseAmp / max(amp, 1e-12), 0.002)
                 let sigma = sigmaPhase * trackers[i].wavelength / (2 * .pi)
                 let base = cfg.toneWeighting == .snr ? 1 / (sigma * sigma) : 1
                 let w = toneWeight[i] * base
                 sumW[side] += w
                 sumWD[side] += w * d
+                sumOldW[side] += previousWeight * base
+                sumOldWD[side] += previousWeight * base * d
                 sumW2V[side] += w * w * sigma * sigma
             }
             toneDiag.append(.init(frequency: m[i].frequency, side: side == 0 ? .left : .right,
@@ -397,10 +403,15 @@ public final class SonarPoseProcessor {
                                   isValid: valid, displacementMM: d * 1000))
         }
 
+        // Tones end up whole wavelengths apart after echoes, so a tone joining or leaving would move the
+        // average although the head is still. Take out the part of the change that comes from the weights.
+        for side in 0..<2 where sumOldW[side] > 0 && sumW[side] > 0 {
+            handover[side] += sumWD[side] / sumW[side] - sumOldWD[side] / sumOldW[side]
+        }
         let haveMeasurement = sumW[0] > 0 && sumW[1] > 0
         var rawDiffMM = lastRawDiffMM
         if haveMeasurement {
-            let L = sumWD[0] / sumW[0], R = sumWD[1] / sumW[1]
+            let L = sumWD[0] / sumW[0] - handover[0], R = sumWD[1] / sumW[1] - handover[1]
             // Variance of a weighted mean: Σw²σ² / (Σw)².
             let varL = sumW2V[0] / (sumW[0] * sumW[0]) + floorM * floorM
             let varR = sumW2V[1] / (sumW[1] * sumW[1]) + floorM * floorM
@@ -496,7 +507,7 @@ extension SonarPoseProcessor {
                          yawSmoother: yawSmoother, pitchSmoother: pitchSmoother,
                          driftRate: driftRate, driftOffset: driftOffset, lastRawDiffMM: lastRawDiffMM,
                          noisePower: noisePower, toneValid: toneValid, toneGoodCount: toneGoodCount,
-                         toneWeight: toneWeight, slowDiffVelocity: slowDiffVelocity,
+                         toneWeight: toneWeight, handover: handover, slowDiffVelocity: slowDiffVelocity,
                          slowCommonVelocity: slowCommonVelocity, yawLock: yawLock, pitchLock: pitchLock)
     }
 
@@ -505,7 +516,7 @@ extension SonarPoseProcessor {
         yawSmoother = s.yawSmoother; pitchSmoother = s.pitchSmoother
         driftRate = s.driftRate; driftOffset = s.driftOffset; lastRawDiffMM = s.lastRawDiffMM
         noisePower = s.noisePower; toneValid = s.toneValid; toneGoodCount = s.toneGoodCount
-        toneWeight = s.toneWeight; slowDiffVelocity = s.slowDiffVelocity
+        toneWeight = s.toneWeight; handover = s.handover; slowDiffVelocity = s.slowDiffVelocity
         slowCommonVelocity = s.slowCommonVelocity; yawLock = s.yawLock; pitchLock = s.pitchLock
     }
 
@@ -538,6 +549,7 @@ struct TrackingSnapshot {
     var toneValid: [Bool]
     var toneGoodCount: [Int]
     var toneWeight: [Double]
+    var handover: [Double]
     var slowDiffVelocity, slowCommonVelocity: Double
     var yawLock, pitchLock: StillnessLock
 }
@@ -611,6 +623,7 @@ struct PhaseTracker {
 
     /// - velocity: predicted path-length rate (m/s) to guide unwrapping.
     /// - rebaseTo: side estimate (m) to align to when the tone (re)appears.
+    /// - rebaseShift: added to `rebaseTo` when aligning (m).
     /// - continuous: keep unwrapping while the tone is weak, instead of
     ///   pausing and re-aligning it to the other tones when it returns.
     /// - snrDB / pauseSNRDB: (continuous mode) pause below pauseSNRDB, resume
@@ -618,7 +631,7 @@ struct PhaseTracker {
     ///   side's movement during the pause (from `rebaseTo`), so the tone
     ///   keeps its own offset but lands on the right cycle.
     mutating func update(phase: Double, valid: Bool, velocity: Double, dt: Double,
-                         rebaseTo: Double?, continuous: Bool = false,
+                         rebaseTo: Double?, rebaseShift: Double = 0, continuous: Bool = false,
                          snrDB: Double = .infinity, pauseSNRDB: Double = -.infinity) -> Double {
         if continuous && lastPhase != nil {
             if paused {
@@ -666,7 +679,7 @@ struct PhaseTracker {
             // (Re)acquire: continue from where the other tones say we are.
             lastPhase = phase
             if let target = rebaseTo {
-                offset += target - displacement
+                offset += target + rebaseShift - displacement
             }
             wasValid = true
             return displacement
