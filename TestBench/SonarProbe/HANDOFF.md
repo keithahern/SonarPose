@@ -29,8 +29,8 @@ Read this first, then README.md.
 - project.yml now sets bundle ID `com.keithahern.sonarprobe` and
   DEVELOPMENT_TEAM `YOUR_TEAM_ID` (personal team "Keith Ahern").
   Installed and launched on the iPhone 16 on 2026-12-03. Rebuild/install with:
-  `xcodebuild -project SonarProbe.xcodeproj -scheme SonarProbe -destination 'id=YOUR_DEVICE_ID' -allowProvisioningUpdates build`
-  then `xcrun devicectl device install app --device YOUR_DEVICE_ID <path>/SonarProbe.app`.
+  `xcodebuild -project SonarProbe.xcodeproj -scheme SonarProbe -destination 'id=<your-device-id>' -allowProvisioningUpdates build`
+  then `xcrun devicectl device install app --device <your-device-id> <path>/SonarProbe.app`.
 - Guided test mode (2026-12-03): launch from the Mac over Wi-Fi with
   `scripts/run.sh start <quick|table|pocket> -toneL 19000 -toneR 19500 -label x [-sweep 1]`,
   pull with `scripts/run.sh pull` (runs/<time>-<script>-<label>/: data.csv with
@@ -200,7 +200,7 @@ Read this first, then README.md.
 ### Parked here (2026-12-05) — resume steps
 
 1. The installed build has the burst freeze and 60 ms smoothing, but neither has been tried on the glasses yet. Rerun:
-   `xcrun devicectl device process launch --device YOUR_DEVICE_ID --terminate-existing --console com.keithahern.sonarprobe -- -guided screen -face 1 -label screen4`
+   `xcrun devicectl device process launch --device <your-device-id> --terminate-existing --console com.keithahern.sonarprobe -- -guided screen -face 1 -label screen4`
    (phone propped facing the user, glasses plugged in), then `scripts/run.sh pull`,
    `python3 scripts/calcheck.py runs/<run>` and `python3 scripts/jitter.py runs/<run>`.
 2. If the screen is steady: build a re-centre strategy for long sessions (slow leak or "snap to forward

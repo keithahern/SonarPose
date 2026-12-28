@@ -5,7 +5,7 @@
 #   scripts/run.sh pull            # copies Documents/runs from the phone into ./runs
 #   scripts/run.sh install         # build + install the current code
 set -e
-DEVICE=${SONAR_DEVICE:-YOUR_DEVICE_ID}
+DEVICE=${SONAR_DEVICE:?set SONAR_DEVICE to your iPhone id (xcrun devicectl list devices)}
 BUNDLE=com.keithahern.sonarprobe
 ROOT=${0:A:h:h}
 DERIVED=${SONAR_DERIVED:-$ROOT/build}
