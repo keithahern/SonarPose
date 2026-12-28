@@ -149,6 +149,30 @@ public struct SonarConfiguration: Sendable, Codable, Equatable {
                 ? try c.decodeIfPresent(Double.self, forKey: .noiseBurstThresholdDB) : d.noiseBurstThresholdDB)
     }
 
+    /// Writes `noiseBurstThresholdDB` even when nil (off). A missing key means an older version saved the file.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(leftFrequencies, forKey: .leftFrequencies)
+        try c.encode(rightFrequencies, forKey: .rightFrequencies)
+        try c.encode(toneLevelDB, forKey: .toneLevelDB)
+        try c.encode(windowDuration, forKey: .windowDuration)
+        try c.encode(hopDuration, forKey: .hopDuration)
+        try c.encode(speedOfSound, forKey: .speedOfSound)
+        try c.encode(minimumSNRDB, forKey: .minimumSNRDB)
+        try c.encodeIfPresent(noiseFrequency, forKey: .noiseFrequency)
+        try c.encode(smoothing, forKey: .smoothing)
+        try c.encode(calibration, forKey: .calibration)
+        try c.encode(pitchDriftTimeConstant, forKey: .pitchDriftTimeConstant)
+        try c.encode(maxPredictionInterval, forKey: .maxPredictionInterval)
+        try c.encodeIfPresent(yawAutoCenterTimeConstant, forKey: .yawAutoCenterTimeConstant)
+        try c.encode(toneWeighting, forKey: .toneWeighting)
+        try c.encode(toneFadeDuration, forKey: .toneFadeDuration)
+        try c.encode(toneJoinMarginDB, forKey: .toneJoinMarginDB)
+        try c.encode(rebaseReturningTones, forKey: .rebaseReturningTones)
+        try c.encode(tonePauseSNRDB, forKey: .tonePauseSNRDB)
+        try c.encode(noiseBurstThresholdDB, forKey: .noiseBurstThresholdDB)
+    }
+
     /// All tone frequencies, left then right.
     public var allFrequencies: [Int] { leftFrequencies + rightFrequencies }
 
@@ -268,10 +292,13 @@ public struct SonarCalibration: Sendable, Codable, Equatable {
     /// differed by up to 30% on device. nil = same as `yawDegreesPerMillimeter`.
     public var yawRightDegreesPerMillimeter: Double?
     /// Degrees of pitch per mm of common-mode path change. Sign included.
+    /// On device (phone propped in front) looking down shortened the path by
+    /// 55–115 mm in 10 of 10 nods, so the sign is positive. The size assumes
+    /// those nods were about 25°; calibrate for a better value.
     public var pitchDegreesPerMillimeter: Double
 
     public init(yawDegreesPerMillimeter: Double = 0.5, yawRightDegreesPerMillimeter: Double? = nil,
-                pitchDegreesPerMillimeter: Double = -2.0) {
+                pitchDegreesPerMillimeter: Double = 0.3) {
         self.yawDegreesPerMillimeter = yawDegreesPerMillimeter
         self.yawRightDegreesPerMillimeter = yawRightDegreesPerMillimeter
         self.pitchDegreesPerMillimeter = pitchDegreesPerMillimeter
