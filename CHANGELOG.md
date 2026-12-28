@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - Now under the MIT licence.
+- README rewritten as a short paper. The tracker is unchanged from 0.3.0.
 
 ## 0.3.0
 
