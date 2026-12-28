@@ -122,6 +122,9 @@ final class TrackerModel: ObservableObject {
         do {
             try await airPods.start()
             airPodsForReference = true
+            // The first readings are still settling; zeroing on them tilts every angle after.
+            try? await Task.sleep(for: .seconds(1))
+            guard recordingName == name else { return }
             airPods.recenter()
             referenceTask = Task { [weak self] in
                 guard let stream = self?.airPods.poseUpdates() else { return }
